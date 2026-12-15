@@ -1,0 +1,62 @@
+name: Publish Issue to Website
+
+on:
+  issues:
+    types: [labeled, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch:
+    if: >-
+      (github.event.action == 'labeled' && github.event.label.name == 'website') ||
+      (github.event.action == 'edited' && contains(github.event.issue.labels.*.name, 'website'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch publish-issue to lpx-website
+        env:
+          DISPATCH_TOKEN: ${{ secrets.LPX_WEBSITE_DISPATCH_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_URL: ${{ github.event.issue.html_url }}
+          EVENT_ACTION: ${{ github.event.action }}
+          SENDER: ${{ github.actor }}
+        run: |
+          if [ -z "$DISPATCH_TOKEN" ]; then
+            echo "Error: LPX_WEBSITE_DISPATCH_TOKEN secret is not configured." >&2
+            exit 1
+          fi
+
+          PAYLOAD=$(jq -n \
+            --argjson issue_number "$ISSUE_NUMBER" \
+            --arg title "$ISSUE_TITLE" \
+            --arg body "$ISSUE_BODY" \
+            --arg html_url "$ISSUE_URL" \
+            --arg action "$EVENT_ACTION" \
+            --arg sender "$SENDER" \
+            '{
+              event_type: "publish-issue",
+              client_payload: {
+                issue_number: $issue_number,
+                title: $title,
+                body: $body,
+                html_url: $html_url,
+                action: $action,
+                sender: $sender
+              }
+            }')
+
+          PAYLOAD_BYTES=$(printf '%s' "$PAYLOAD" | wc -c)
+          if [ "$PAYLOAD_BYTES" -gt 60000 ]; then
+            echo "Error: Dispatch payload (${PAYLOAD_BYTES} bytes) exceeds safe limit (60000 bytes)." >&2
+            exit 1
+          fi
+
+          curl --fail-with-body -sS -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${DISPATCH_TOKEN}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            -d "$PAYLOAD" \
+            "https://api.github.com/repos/live-production-exchange/lpx-website/dispatches"
